@@ -57,7 +57,6 @@ textarea{width:100%;box-sizing:border-box;height:180px;font:12px monospace;paddi
 <div class="bar"><button id="again" hidden>Paste a new timetable</button></div>
 <h1>My Week</h1>
 <div id="input">
-  <p>In the sheet, open the <b>Time table</b> tab, click any cell, press <b>Ctrl+A</b> (Mac: <b>Cmd+A</b>) until the whole tab is selected, copy, and paste below.</p>
   <textarea id="box" placeholder="Paste the timetable here" spellcheck="false"></textarea>
   <p><button id="go">Show my schedule</button> <button id="last" hidden></button></p>
 </div>
@@ -70,8 +69,8 @@ const CONFIG = {
   // Your courses. "short" is what appears in the grid.
   // "code" is optional: if filled, the course is matched by code instead of name.
   COURSES: [
-    { short: 'BTM', name: 'Special Topics in Mechanical Engineering: Battery Thermal Management', code: '' },
-    { short: 'CHT', name: 'Convective Heat Transfer', code: '' },
+    { short: 'Battert', name: 'Special Topics in Mechanical Engineering: Battery Thermal Management', code: '' },
+    { short: 'Convective heat', name: 'Convective Heat Transfer', code: '' },
     { short: 'DM', name: 'Discrete Mathematics', code: '' },
     { short: 'TOC', name: 'Theory of Computing', code: '' },
     { short: 'SPECTRO', name: 'Fundamentals and Applications of Spectroscopy', code: '' }
