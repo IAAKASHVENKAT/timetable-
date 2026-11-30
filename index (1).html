@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Week</title>
+<style>
+body{font-family:Calibri,Carlito,Arial,sans-serif;margin:0 auto;max-width:1100px;padding:16px;background:#fff;color:#111}
+h1{margin:0;font-size:24px}
+h2{font-size:18px;margin:22px 0 8px}
+.sub{color:#666;font-size:13px}
+.box{border-radius:4px;padding:8px 12px;margin:10px 0;border:1px solid;font-size:14px}
+.box ul{margin:4px 0;padding-left:18px}
+.danger{background:#fdecec;border-color:#c5221f}
+.warn{background:#fff6dd;border-color:#e0a100}
+.info{background:#f1f3f4;border-color:#9aa0a6}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 8px;font-size:13px}
+.legend span{padding:2px 10px;border:1px solid #999}
+.legend em{color:#188038;margin-left:auto}
+.lecture{background:#dbe8ff}
+.tutorial{background:#dcf2dd}
+.lab{background:#ffe9c7}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{border:1px solid #000;padding:0;text-align:center;vertical-align:middle;font-size:15px}
+th{font-weight:normal;padding:8px 4px}
+th:first-child{width:110px}
+th.today{font-weight:bold;text-decoration:underline}
+td{height:62px}
+.break td{height:34px;background:#f1f3f4}
+.card{padding:7px 4px;overflow-wrap:anywhere}
+.name{font-weight:bold;font-size:16px}
+.room{font-size:13px}
+.meta{font-size:11px;color:#444}
+.card.bad,.legend .bad{background:#f8b4b0;box-shadow:inset 0 0 0 2px #c5221f}
+.clash{color:#7f0000;font-size:12px;font-weight:bold}
+.scroll{overflow-x:auto}
+.info-table{table-layout:auto;min-width:560px}
+.info-table th,.info-table td{height:auto;padding:6px 8px;text-align:left;font-size:13px;width:auto}
+.info-table th{font-weight:bold}
+.narrow{display:none}
+.narrow h2.today{text-decoration:underline}
+.line{display:flex;border:1px solid #000;margin-top:-1px}
+.when{width:96px;padding:8px 6px;font-size:13px;border-right:1px solid #000;display:flex;align-items:center}
+.line .card{flex:1;text-align:center}
+@media(max-width:700px){.wide{display:none}
+.narrow{display:block}
+}
+button{font:inherit;font-size:15px;padding:8px 18px;border:1px solid #000;background:#dbe8ff;cursor:pointer}
+textarea{width:100%;box-sizing:border-box;height:180px;font:12px monospace;padding:10px;border:2px dashed #777;white-space:pre}
+.bar{display:flex;justify-content:flex-end}
+.card.check{outline:2px dashed #b06000;outline-offset:-4px}.note{font-size:11px;font-weight:bold;color:#8a4b00}
+.versions label{display:block;margin:4px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="bar"><button id="again" hidden>Paste a new timetable</button></div>
+<h1>My Week</h1>
+<div id="input">
+  <p>In the sheet, open the <b>Time table</b> tab, click any cell, press <b>Ctrl+A</b> (Mac: <b>Cmd+A</b>) until the whole tab is selected, copy, and paste below.</p>
+  <textarea id="box" placeholder="Paste the timetable here" spellcheck="false"></textarea>
+  <p><button id="go">Show my schedule</button> <button id="last" hidden></button></p>
+</div>
+<div id="error"></div>
+<div id="output"></div>
+
+<script>
+// ====== EDIT ONLY THIS PART ======
+const CONFIG = {
+  // Your courses. "short" is what appears in the grid.
+  // "code" is optional: if filled, the course is matched by code instead of name.
+  COURSES: [
+    { short: 'BTM', name: 'Special Topics in Mechanical Engineering: Battery Thermal Management', code: '' },
+    { short: 'CHT', name: 'Convective Heat Transfer', code: '' },
+    { short: 'DM', name: 'Discrete Mathematics', code: '' },
+    { short: 'TOC', name: 'Theory of Computing', code: '' },
+    { short: 'SPECTRO', name: 'Fundamentals and Applications of Spectroscopy', code: '' }
+  ],
+
+  // Copy of the "Time Slots" tab (Sem-II 2026-27). Change it only if the college changes this tab.
+  SLOT_TABLE: [
+    ['Slot',          'M',  'T',  'W',  'Th', 'F'],
+    ['8:30 - 9:50',   'A1', 'B1', 'A2', 'C2', 'B2'],
+    ['10:00 - 11:20', 'C1', 'D1', 'E1', 'D2', 'E2'],
+    ['11:30 - 12:50', 'F1', 'G1', 'H2', 'F2', 'G2'],
+    ['13:00 - 14:00', 'Lunch Break'],
+    ['14:00 - 15:20', 'I1', 'J1', 'I2', 'K2', 'J2'],
+    ['15:30 - 16:50', 'K1', 'L1', 'M1', 'L2', 'M2'],
+    ['17:00 - 18:20', 'H1', 'N1', 'P1', 'N2', 'P2']
+  ]
+};
+// =================================
+
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// ---------- Reading what you paste ----------
+
+/** Splits text copied from Google Sheets into rows and cells. Multi-line cells arrive in "quotes". */
+function parsePaste(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  text = String(text).replace(/\r\n?/g, '\n');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else if (i + 1 >= text.length || text[i + 1] === '\t' || text[i + 1] === '\n') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === '') quoted = true;
+    else if (ch === '\t') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+/** Finds the columns from the heading row, or assumes the sheet's usual order if it was not copied. */
+function findColumns(rows) {
+  const headerIndex = rows.findIndex(function (row) {
+    return row.some(function (v) { return clean(v) === 'course number'; });
+  });
+  if (headerIndex < 0) {
+    if (!rows.some(function (r) { return r.length >= 12 && /^[A-Z]{2,3} ?\d{3}/.test(r[0].trim()); })) {
+      throw new Error('This does not look like the timetable tab. Open "Time table", click any cell, press Ctrl+A (Cmd+A on Mac) until everything is selected, copy, and paste here.');
+    }
+    return { start: 0, code: 0, name: 1, l: 2, t: 3, p: 4, credits: 5, people: 6,
+      lecture: 10, tutorial: 11, lab: 12, plan: 13, remarks: 15, assumed: true };
+  }
+  const header = rows[headerIndex].map(clean);
+  function col(name, required) {
+    const i = header.findIndex(function (h) { return h.indexOf(clean(name)) === 0; });
+    if (i < 0 && required) throw new Error('The "' + name + '" column was not found. Copy the whole timetable tab.');
+    return i;
+  }
+  return {
+    start: headerIndex + 1,
+    code: col('Course Number', true), name: col('Course Name', true),
+    lecture: col('Lecture', true), tutorial: col('Tutorial', true), lab: col('Lab', true),
+    credits: header.indexOf('c'), l: header.indexOf('l'), t: header.indexOf('t'), p: header.indexOf('p'),
+    people: col('Name of the Instructors'), plan: col('Link To Course Plan'), remarks: col('Remarks')
+  };
+}
+
+/** Course plan links are only in the formatted copy of the clipboard, so collect them separately. */
+function linksFromHtml(html) {
+  const links = {};
+  if (!html) return links;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('tr').forEach(function (tr) {
+    const first = Array.prototype.find.call(tr.cells, function (td) { return td.textContent.trim(); });
+    if (!first) return;
+    const a = tr.querySelector('a[href^="http"]');
+    if (a) links[clean(first.textContent)] = a.getAttribute('href');
+  });
+  return links;
+}
+
+// ---------- Building your schedule ----------
+
+function buildSchedule(text, links, choices) {
+  const rows = parsePaste(text);
+  const cols = findColumns(rows);
+  const grid = parseSlotGrid(CONFIG.SLOT_TABLE);
+  const warnings = [];
+  const sessions = [];
+  if (cols.assumed) warnings.push('The heading row was not in your paste, so the usual column order was assumed. Copy the whole tab to be safe.');
+
+  const courses = CONFIG.COURSES.map(function (wanted) {
+    // 1. Read every row that matches this course.
+    const found = [];
+    rows.forEach(function (row, r) {
+      const get = function (i) { return i >= 0 && row[i] !== undefined ? row[i].trim() : ''; };
+      if (r < cols.start || !matches(wanted, get(cols.code), get(cols.name))) return;
+      const name = get(cols.name).replace(/\s+/g, ' ');
+      const plan = get(cols.plan);
+      const info = {
+        code: get(cols.code), name: name, people: get(cols.people), credits: get(cols.credits),
+        ltp: [get(cols.l), get(cols.t), get(cols.p)], remarks: get(cols.remarks), rowNumber: r + 1,
+        planUrl: /^https?:\/\/\S+$/.test(plan) ? plan : links[clean(get(cols.code))] || '',
+        half: /first half/i.test(name) ? 1 : /second half/i.test(name) ? 2 : 0,
+        sessions: [], problems: []
+      };
+      [['Lecture', cols.lecture], ['Tutorial', cols.tutorial], ['Lab', cols.lab]].forEach(function (pair) {
+        const raw = get(pair[1]);
+        if (!raw || raw === '-') return;
+        const parsed = parseCell(raw, grid);
+        parsed.problems.forEach(function (p) {
+          info.problems.push(info.code + ' ' + pair[0] + ': ' + p + ' The sheet says: "' + raw.replace(/\s+/g, ' ') + '"');
+        });
+        parsed.sessions.forEach(function (s) {
+          s.type = pair[0];
+          info.sessions.push(s);
+        });
+      });
+      found.push(info);
+    });
+
+    // 2. Group repeated rows. Rows with the same code and the same timings and rooms are one "version".
+    const versions = [];
+    found.forEach(function (info) {
+      unique(info.problems).forEach(function (p) { if (warnings.indexOf(p) < 0) warnings.push(p); });
+      if (!info.sessions.length) return;
+      const signature = clean(info.code) + '#' + unique(info.sessions.map(function (s) {
+        return [s.type, s.day, s.start, s.end, roomKey(s.room)].join('|');
+      })).sort().join(';');
+      const same = versions.find(function (v) { return v.signature === signature; });
+      if (same) same.rows.push(info.rowNumber);
+      else versions.push({ signature: signature, rows: [info.rowNumber], info: info });
+    });
+
+    // 3. If the versions differ, show all of them unless you picked one.
+    const choice = versions.find(function (v) { return v.signature === choices[wanted.name]; });
+    const used = choice ? [choice] : versions;
+
+    // 4. Merge the versions into one list, remembering where they disagree.
+    const merged = {};
+    used.forEach(function (version) {
+      version.info.sessions.forEach(function (s) {
+        const key = [s.type, s.day, s.start, s.end].join('|');
+        let m = merged[key];
+        if (!m) {
+          m = merged[key] = Object.assign({}, s, {
+            course: wanted.name, short: wanted.short || version.info.code, name: version.info.name,
+            codes: [], half: version.info.half, rooms: [], roomKeys: [], versions: [], rows: []
+          });
+        }
+        if (m.codes.indexOf(version.info.code) < 0) m.codes.push(version.info.code);
+        if (m.half !== version.info.half) m.half = 0;
+        if (m.roomKeys.indexOf(roomKey(s.room)) < 0) { m.roomKeys.push(roomKey(s.room)); m.rooms.push(s.room); }
+        if (m.versions.indexOf(version) < 0) { m.versions.push(version); m.rows = m.rows.concat(version.rows); }
+      });
+    });
+    Object.keys(merged).forEach(function (key) {
+      const m = merged[key];
+      m.code = m.codes.join(' / ');
+      m.room = m.rooms.filter(Boolean).join('  OR  ');
+      const notes = [];
+      if (m.rooms.length > 1) notes.push('Rows disagree on the room');
+      if (m.versions.length < used.length) notes.push('Only in row ' + m.rows.join(', '));
+      m.note = notes.join('. ');
+      delete m.versions;
+      sessions.push(m);
+    });
+
+    if (found.length && !versions.length) {
+      warnings.push('"' + wanted.name + '" is in the sheet but has no timing that could be read.');
+    }
+    const details = [];
+    found.forEach(function (info) {
+      if (!details.some(function (d) { return d.code === info.code; })) details.push(info);
+    });
+    return {
+      wanted: wanted, rows: details, count: found.length,
+      versions: versions, chosen: choice ? choice.signature : '',
+      suggestions: found.length ? [] : suggest(wanted.name, rows.slice(cols.start), cols)
+    };
+  });
+
+  sessions.sort(function (a, b) { return a.day - b.day || a.start - b.start || a.short.localeCompare(b.short); });
+  findClashes(sessions);
+  return { periods: grid.periods, breaks: grid.breaks, courses: courses, sessions: sessions, warnings: warnings };
+}
+
+/** Same rooms in a different order or with different spacing count as the same. */
+function roomKey(room) {
+  return room.toLowerCase().split(',').map(function (r) { return r.replace(/\s+/g, ''); }).sort().join(',');
+}
+
+function unique(list) {
+  return list.filter(function (x, i) { return list.indexOf(x) === i; });
+}
+
+/** Reads the "Time Slots" tab: which slot code falls on which day and time. */
+function parseSlotGrid(values) {
+  const dayKeys = { m: 0, mon: 0, monday: 0, t: 1, tu: 1, tue: 1, tuesday: 1, w: 2, wed: 2, wednesday: 2,
+    th: 3, thu: 3, thursday: 3, f: 4, fri: 4, friday: 4, s: 5, sat: 5, saturday: 5 };
+  const headerIndex = values.findIndex(function (row) { return clean(row[0]) === 'slot'; });
+  if (headerIndex < 0) throw new Error('Could not find the "Slot" heading in the time slots tab.');
+  const dayOfColumn = values[headerIndex].map(function (v) { return dayKeys[clean(v)]; });
+  const slots = {};
+  const periods = [];
+  const warnings = [];
+  const breaks = [];
+
+  values.slice(headerIndex + 1).forEach(function (row) {
+    const range = parseTimeRange(row[0]);
+    if (!range) return;
+    let used = false;
+    row.forEach(function (cell, c) {
+      if (c === 0 || dayOfColumn[c] === undefined) return;
+      (String(cell).toUpperCase().match(/\b[A-Z]\d\b/g) || []).forEach(function (code) {
+        (slots[code] = slots[code] || []).push({ day: dayOfColumn[c], start: range.start, end: range.end });
+        used = true;
+      });
+    });
+    if (used) periods.push(range);
+    else {
+      const label = row.slice(1).filter(function (v) { return /break|lunch/i.test(v); })[0];
+      if (label) breaks.push({ start: range.start, end: range.end, time: range.time, label: label });
+    }
+  });
+
+  if (!periods.length) throw new Error('No slot timings could be read from the time slots tab.');
+  return { slots: slots, periods: periods, breaks: breaks, warnings: warnings };
+}
+
+function parseTimeRange(text) {
+  const m = String(text).match(/(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?\s*(?:-|–|—|to)\s*(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?/);
+  if (!m) return null;
+  function minutes(h, min, half) {
+    h = Number(h);
+    if (half) h = (h % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+    else if (h < 8) h += 12;
+    return h * 60 + Number(min);
+  }
+  const start = minutes(m[1], m[2], m[3]);
+  const end = minutes(m[4], m[5], m[6]);
+  if (end <= start) return null;
+  return { start: start, end: end, time: clock(start) + '–' + clock(end) };
+}
+
+function clock(mins) {
+  return Math.floor(mins / 60) + ':' + ('0' + (mins % 60)).slice(-2);
+}
+
+/**
+ * Reads a timetable cell such as "A1,A2\n(7/101)" or
+ * "Saturday (2:00 PM–3:30 PM) (7/207)". Brackets may be nested.
+ */
+function parseCell(raw, grid) {
+  const parts = [];
+  let depth = 0, text = '', inside = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '(') {
+      if (depth++ === 0) { inside = ''; continue; }
+    } else if (ch === ')' && depth > 0) {
+      if (--depth === 0) { parts.push({ before: text, group: inside.trim() }); text = ''; continue; }
+    }
+    if (depth) inside += ch; else text += ch;
+  }
+  if (depth) parts.push({ before: text, group: inside.trim() });
+  else if (text.trim()) parts.push({ before: text, group: '' });
+
+  const sessions = [], problems = [];
+  for (let i = 0; i < parts.length; i++) {
+    const before = parts[i].before;
+    const days = DAY_NAMES.map(function (d, n) { return new RegExp('\\b' + d + '\\b', 'i').test(before) ? n : -1; })
+      .filter(function (n) { return n >= 0; });
+    if (days.length) {
+      const range = parseTimeRange(parts[i].group);
+      if (!range) { problems.push('could not read the time for a named day.'); continue; }
+      const next = parts[i + 1];
+      let room = '';
+      if (next && !next.before.trim()) { room = next.group; i++; }
+      days.forEach(function (day) {
+        sessions.push({ day: day, start: range.start, end: range.end, time: range.time, slot: '', room: tidy(room) });
+      });
+      continue;
+    }
+    const codes = before.toUpperCase().match(/\b[A-Z]\d\b/g) || [];
+    if (!codes.length) {
+      if (before.trim()) problems.push('part of this entry has no slot code.');
+      continue;
+    }
+    codes.forEach(function (code) {
+      const times = grid.slots[code];
+      if (!times) { problems.push('slot ' + code + ' is not in the time slots tab.'); return; }
+      times.forEach(function (t) {
+        sessions.push({ day: t.day, start: t.start, end: t.end, time: clock(t.start) + '–' + clock(t.end),
+          slot: code, room: tidy(parts[i].group) });
+      });
+    });
+  }
+  if (!sessions.length && !problems.length) problems.push('no timing could be read.');
+  return { sessions: sessions, problems: problems };
+}
+
+function tidy(room) {
+  return String(room).replace(/\s+/g, ' ').replace(/,\s*/g, ', ').trim();
+}
+
+// ---------- Matching courses ----------
+
+function clean(v) {
+  return String(v).toLowerCase().replace(/&/g, ' and ')
+    .replace(/\((first|second) half\)/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function matches(wanted, code, name) {
+  const squash = function (v) { return clean(v).replace(/ /g, ''); };
+  if (wanted.code) return squash(code) === squash(wanted.code);
+  if (!clean(name)) return false;
+  if (clean(name) === clean(wanted.name)) return true;
+  // "Special Topics in X: Title" also matches when only the prefix wording differs.
+  const a = String(wanted.name).split(':'), b = String(name).split(':');
+  return a.length > 1 && b.length > 1 && /special topic/i.test(a[0]) && /special topic/i.test(b[0]) &&
+    clean(a.slice(1).join(' ')) === clean(b.slice(1).join(' '));
+}
+
+/** Similar course names, shown when a course is not found. */
+function suggest(name, rows, cols) {
+  const ignore = ['special', 'topics', 'topic', 'in', 'of', 'and', 'the', 'to', 'engineering', 'mechanical',
+    'fundamentals', 'applications', 'introduction'];
+  const words = function (v) {
+    return clean(v).split(' ').filter(function (w) { return w && ignore.indexOf(w) < 0; });
+  };
+  const target = words(name);
+  const scored = {};
+  rows.forEach(function (row) {
+    const other = words(row[cols.name]);
+    const common = target.filter(function (w) { return other.indexOf(w) >= 0; }).length;
+    const score = common / Math.max(target.length, other.length, 1);
+    if (common && score >= 0.4) scored[row[cols.code] + ' ' + row[cols.name]] = score;
+  });
+  return Object.keys(scored).sort(function (a, b) { return scored[b] - scored[a]; }).slice(0, 3);
+}
+
+// ---------- Clashes and changes ----------
+
+function findClashes(sessions) {
+  sessions.forEach(function (s) { s.clashes = []; });
+  sessions.forEach(function (a, i) {
+    sessions.slice(i + 1).forEach(function (b) {
+      if (a.course === b.course || a.day !== b.day) return;
+      if (a.start >= b.end || b.start >= a.end) return;
+      if (a.half && b.half && a.half !== b.half) return; // first half vs second half never meet
+      a.clashes.push(b);
+      b.clashes.push(a);
+    });
+  });
+}
+
+// ---------- Page behaviour ----------
+
+const $ = function (id) { return document.getElementById(id); };
+let current = null; // { text, links, at }
+
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+function load(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+}
+
+function stamp() {
+  return new Date().toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short',
+    hour: 'numeric', minute: '2-digit' });
+}
+
+/** Monday = 0, in Indian time. */
+function todayIndex() {
+  const name = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long' });
+  return DAY_NAMES.indexOf(name);
+}
+
+/** What changed compared with the timetable you pasted before. */
+function trackChanges(data, at) {
+  const now = [];
+  data.courses.forEach(function (c) {
+    c.versions.forEach(function (v) {
+      v.info.sessions.forEach(function (s) {
+        now.push(v.info.code + ' ' + s.type + ': ' + DAY_NAMES[s.day] + ' ' + s.time + (s.room ? ', ' + s.room : ''));
+      });
+    });
+  });
+  const list = unique(now).sort();
+  const courses = JSON.stringify(CONFIG.COURSES);
+  const saved = load('myweek-compare');
+  let last = null;
+  if (saved && saved.courses === courses) {
+    const added = list.filter(function (x) { return saved.now.indexOf(x) < 0; });
+    const removed = saved.now.filter(function (x) { return list.indexOf(x) < 0; });
+    last = added.length || removed.length ? { at: at, added: added, removed: removed } : saved.last;
+  }
+  save('myweek-compare', { courses: courses, now: list, last: last });
+  return last;
+}
+
+/** Builds and displays the week. Returns true if it worked. */
+function show(paste, isNew) {
+  try {
+    const data = buildSchedule(paste.text, paste.links, load('myweek-choices') || {});
+    if (!data.courses.some(function (c) { return c.count; })) {
+      throw new Error('None of your courses were found in this paste. Check that you copied the whole "Time table" tab.');
+    }
+    const compare = load('myweek-compare');
+    data.changes = isNew ? trackChanges(data, paste.at) : compare && compare.last;
+    data.pastedAt = paste.at;
+    current = paste;
+    $('output').innerHTML = renderPage(data);
+    $('input').hidden = true;
+    $('again').hidden = false;
+    $('error').innerHTML = '';
+    return true;
+  } catch (err) {
+    $('error').innerHTML = '<div class="box danger">' + esc(err.message) + '</div>';
+    return false;
+  }
+}
+
+function submit(text, html) {
+  if (!text.trim()) {
+    $('error').innerHTML = '<div class="box danger">Paste the timetable into the box first.</div>';
+    return;
+  }
+  const paste = { text: text, links: linksFromHtml(html), at: stamp() };
+  if (show(paste, true)) {
+    save('myweek-paste', paste);
+    $('box').value = '';
+  }
+}
+
+window.addEventListener('DOMContentLoaded', function () {
+  $('box').addEventListener('paste', function (event) {
+    const text = event.clipboardData.getData('text/plain');
+    if (!text) return;
+    event.preventDefault();
+    $('box').value = text;
+    submit(text, event.clipboardData.getData('text/html'));
+  });
+  $('go').addEventListener('click', function () { submit($('box').value, ''); });
+  $('again').addEventListener('click', function () {
+    $('input').hidden = false;
+    $('again').hidden = true;
+    $('output').innerHTML = '';
+    $('box').focus();
+    offerLast();
+  });
+  $('last').addEventListener('click', function () { show(load('myweek-paste'), false); });
+  $('output').addEventListener('change', function (event) {
+    const course = event.target.getAttribute('data-course');
+    if (course === null) return;
+    const choices = load('myweek-choices') || {};
+    choices[CONFIG.COURSES[course].name] = event.target.value;
+    save('myweek-choices', choices);
+    // If the browser blocks storage the choice cannot be kept.
+    show(current, false);
+  });
+  offerLast();
+  $('box').focus();
+});
+
+function offerLast() {
+  const paste = load('myweek-paste');
+  $('last').hidden = !paste;
+  if (paste) $('last').textContent = 'Show last schedule (pasted ' + paste.at + ')';
+}
+
+// ---------- Page ----------
+
+function esc(v) {
+  return String(v).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function shortRoom(room) {
+  return room.replace(/Learning Theatre/g, 'LT').replace(/Auditorium/g, 'Audi');
+}
+
+/** One class in the grid. */
+function card(s) {
+  const clash = s.clashes.map(function (o) {
+    return '<div class="clash">Clashes with ' + esc(o.short) + typeMark(o) + ', ' + o.time + '</div>';
+  }).join('');
+  return '<div class="card ' + s.type.toLowerCase() + (s.clashes.length ? ' bad' : '') + (s.note ? ' check' : '') + '" title="' + esc(s.name) + '">' +
+    '<div class="name">' + esc(s.short) + typeMark(s) + '</div>' +
+    '<div class="room">' + esc(shortRoom(s.room) || 'Room not listed') + '</div>' +
+    '<div class="meta">' + s.type + (s.slot ? ' · ' + s.slot : '') +
+    (s.half ? ' · ' + (s.half === 1 ? '1st' : '2nd') + ' half' : '') + '</div>' +
+    (s.note ? '<div class="note">' + esc(s.note) + '</div>' : '') + clash + '</div>';
+}
+
+function typeMark(s) {
+  return s.type === 'Tutorial' ? ' (T)' : s.type === 'Lab' ? ' (L)' : '';
+}
+
+function renderPage(data) {
+  const days = [0, 1, 2, 3, 4];
+  [5, 6].forEach(function (d) {
+    if (data.sessions.some(function (s) { return s.day === d; })) days.push(d);
+  });
+  // Rows are the periods and breaks from the sheet, plus any special timings used by your courses.
+  const rows = data.periods.concat(data.breaks);
+  data.sessions.forEach(function (s) {
+    if (!rows.some(function (r) { return r.start === s.start && r.end === s.end; })) {
+      rows.push({ start: s.start, end: s.end, time: s.time });
+    }
+  });
+  rows.sort(function (a, b) { return a.start - b.start || a.end - b.end; });
+  const today = todayIndex();
+  const at = function (d, r) {
+    return data.sessions.filter(function (s) { return s.day === d && s.start === r.start && s.end === r.end; });
+  };
+
+  let body = '<p class="sub">From the timetable pasted on ' + esc(data.pastedAt) + '.</p>';
+
+  const missing = data.courses.filter(function (c) { return !c.count; });
+  if (missing.length) {
+    body += '<div class="box warn"><b>Not found in the sheet, so not shown in the grid:</b><ul>' +
+      missing.map(function (c) {
+        return '<li>' + esc(c.wanted.name) +
+          (c.suggestions.length ? '<br><small>Similar names, which may be different courses: ' +
+            c.suggestions.map(esc).join('; ') + '</small>' : '') + '</li>';
+      }).join('') + '</ul></div>';
+  }
+
+  const clashes = [];
+  data.sessions.forEach(function (a, i) {
+    a.clashes.forEach(function (b) {
+      if (i < data.sessions.indexOf(b)) {
+        clashes.push('<li><b>' + DAY_NAMES[a.day] + '</b>: ' + esc(a.name) + ' (' + a.type + ', ' + a.time +
+          ') and ' + esc(b.name) + ' (' + b.type + ', ' + b.time + ')</li>');
+      }
+    });
+  });
+  if (clashes.length) {
+    body += '<div class="box danger"><b>Clashes: ' + clashes.length + '</b><ul>' + clashes.join('') + '</ul></div>';
+  }
+
+  // Courses listed more than once with different details: let the user choose.
+  data.courses.forEach(function (c, i) {
+    if (c.versions.length < 2) return;
+    const option = function (value, label) {
+      return '<label><input type="radio" name="course' + i + '" data-course="' + i + '" value="' + esc(value) + '"' +
+        (c.chosen === value ? ' checked' : '') + '> ' + label + '</label>';
+    };
+    body += '<div class="box warn versions"><b>' + esc(c.wanted.name) + ' is listed with ' + c.versions.length +
+      ' different details. Which is yours?</b>' + option('', 'Show all of them') +
+      c.versions.map(function (v) {
+        return option(v.signature, '<b>' + esc(v.info.code) + '</b>, row ' + v.rows.join(', ') + ': ' +
+          v.info.sessions.map(function (s) {
+            return esc(s.type + ' ' + DAY_NAMES[s.day].slice(0, 3) + ' ' + s.time + ' (' + (shortRoom(s.room) || 'no room') + ')');
+          }).join('; '));
+      }).join('') + '</div>';
+  });
+
+  if (data.warnings.length) {
+    body += '<div class="box warn"><b>Please check</b><ul>' +
+      data.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></div>';
+  }
+
+  if (data.changes) {
+    const li = function (label) { return function (x) { return '<li><b>' + label + ':</b> ' + esc(x) + '</li>'; }; };
+    body += '<div class="box info"><b>Latest change, noticed ' + esc(data.changes.at) + '</b><ul>' +
+      data.changes.removed.map(li('Before')).join('') + data.changes.added.map(li('Now')).join('') + '</ul></div>';
+  }
+
+  body += '<div class="legend"><span class="lecture">Lecture</span><span class="tutorial">Tutorial (T)</span>' +
+    '<span class="lab">Lab (L)</span><span class="bad">Clash</span>' +
+    (clashes.length || !data.sessions.length ? '' : '<em>No clashes</em>') + '</div>';
+
+  // Wide screens: the weekly grid
+  body += '<div class="wide"><table><tr><th>Slot</th>' + days.map(function (d) {
+    return '<th' + (d === today ? ' class="today"' : '') + '>' + DAY_NAMES[d].slice(0, 3) + '</th>';
+  }).join('') + '</tr>' + rows.map(function (r) {
+    if (r.label) {
+      return '<tr class="break"><th>' + r.time + '</th><td colspan="' + days.length + '">' + esc(r.label) + '</td></tr>';
+    }
+    return '<tr><th>' + r.time + '</th>' + days.map(function (d) {
+      return '<td>' + at(d, r).map(card).join('') + '</td>';
+    }).join('') + '</tr>';
+  }).join('') + '</table></div>';
+
+  // Phones: one day after another
+  body += '<div class="narrow">' + days.map(function (d) {
+    const list = data.sessions.filter(function (s) { return s.day === d; });
+    return '<h2' + (d === today ? ' class="today"' : '') + '>' + DAY_NAMES[d] + (d === today ? ' (today)' : '') +
+      '</h2>' + (list.length ? list.map(function (s) {
+        return '<div class="line"><div class="when">' + s.time + '</div>' + card(s) + '</div>';
+      }).join('') : '<p class="sub">No classes</p>');
+  }).join('') + '</div>';
+
+  const found = data.courses.filter(function (c) { return c.count; });
+  if (found.length) {
+    body += '<h2>Courses</h2><div class="scroll"><table class="info-table"><tr><th>Short</th><th>Course</th>' +
+      '<th>Instructors</th><th>Credits (L-T-P)</th><th>Plan</th></tr>' + found.map(function (c) {
+        return c.rows.map(function (r) {
+          return '<tr><td><b>' + esc(c.wanted.short || r.code) + '</b></td>' +
+            '<td>' + esc(r.name) + '<br><small>' + esc(r.code) + (r.remarks ? ' · ' + esc(r.remarks) : '') +
+            (c.count > c.rows.length ? ' · listed ' + c.count + ' times in the sheet' : '') + '</small></td>' +
+            '<td>' + esc(r.people.replace(/,\s*/g, ', ') || '–') + '</td>' +
+            '<td>' + esc(r.credits || '–') + ' (' + esc(r.ltp.join('-')) + ')</td>' +
+            '<td>' + (/^https?:\/\//.test(r.planUrl) ?
+              '<a href="' + esc(r.planUrl) + '" target="_blank" rel="noopener">Open</a>' : '–') + '</td></tr>';
+        }).join('');
+      }).join('') + '</table></div>';
+  }
+
+  return body;
+}
+
+</script>
+</body>
+</html>
